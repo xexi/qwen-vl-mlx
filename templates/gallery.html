@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Qwen3-VL Gallery</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { background: #1a1a1a; color: #e0e0e0; font-family: -apple-system, sans-serif; }
+        header {
+            padding: 16px 24px;
+            background: #222;
+            border-bottom: 1px solid #333;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            position: sticky;
+            top: 0;
+            z-index: 50;
+        }
+        header h1 { font-size: 18px; font-weight: 600; }
+        .header-right { display: flex; align-items: center; gap: 16px; }
+        .info { font-size: 13px; color: #888; }
+
+        .progress-bar {
+            background: #333;
+            border-radius: 4px;
+            height: 6px;
+            width: 200px;
+            overflow: hidden;
+        }
+        .progress-fill {
+            height: 100%;
+            background: #4a9eff;
+            border-radius: 4px;
+            transition: width 0.3s;
+        }
+        .status-text {
+            font-size: 12px;
+            color: #4a9eff;
+            min-width: 180px;
+            text-align: right;
+        }
+        .status-text.done { color: #4caf50; }
+
+        .gallery {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(400px, 1fr));
+            gap: 16px;
+            padding: 24px;
+        }
+        .card {
+            background: #252525;
+            border-radius: 8px;
+            overflow: hidden;
+            border: 1px solid #333;
+            transition: border-color 0.2s;
+        }
+        .card:hover { border-color: #555; }
+        .card.processing { border-color: #4a9eff; }
+        .card img {
+            width: 100%;
+            height: auto;
+            display: block;
+            cursor: pointer;
+        }
+        .card .meta {
+            padding: 10px 14px;
+            font-size: 13px;
+            color: #aaa;
+            border-top: 1px solid #333;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .card .filename { color: #e0e0e0; font-weight: 500; }
+
+        .badge {
+            font-size: 11px;
+            padding: 2px 8px;
+            border-radius: 10px;
+            font-weight: 500;
+        }
+        .badge.pending { background: #333; color: #888; }
+        .badge.processing { background: #1a3a5c; color: #4a9eff; }
+        .badge.done { background: #1a3a1a; color: #4caf50; }
+
+        .card .result {
+            padding: 12px 14px;
+            font-size: 13px;
+            line-height: 1.5;
+            color: #ccc;
+            border-top: 1px solid #333;
+            max-height: 200px;
+            overflow-y: auto;
+            white-space: pre-wrap;
+        }
+
+        .spinner {
+            display: inline-block;
+            width: 12px;
+            height: 12px;
+            border: 2px solid #4a9eff;
+            border-top-color: transparent;
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+            margin-right: 6px;
+            vertical-align: middle;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        .overlay {
+            display: none;
+            position: fixed;
+            top: 0; left: 0;
+            width: 100%; height: 100%;
+            background: rgba(0, 0, 0, 0.92);
+            z-index: 100;
+            justify-content: center;
+            align-items: center;
+            cursor: pointer;
+        }
+        .overlay.active { display: flex; }
+        .overlay img {
+            max-width: 95vw;
+            max-height: 95vh;
+            object-fit: contain;
+        }
+        .nav-hint {
+            position: fixed;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: #666;
+            font-size: 13px;
+            z-index: 101;
+            display: none;
+        }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>Qwen3-VL Gallery</h1>
+        <div class="header-right">
+            <div class="progress-bar" id="progress-bar">
+                <div class="progress-fill" id="progress-fill" style="width: 0%"></div>
+            </div>
+            <div class="status-text" id="status-text">Starting...</div>
+            <div class="info">{{ images | length }} images</div>
+        </div>
+    </header>
+
+    <div class="gallery" id="gallery">
+        {% for img in images %}
+        <div class="card" id="card-{{ img.name }}" data-name="{{ img.name }}">
+            <img src="/images/{{ img.name }}" alt="{{ img.name }}" onclick="openViewer({{ loop.index0 }})">
+            <div class="meta">
+                <span class="filename">{{ img.name }}</span>
+                <span>
+                    {{ img.size }}
+                    <span class="badge {{ img.status }}" id="badge-{{ img.name }}">
+                        {% if img.status == 'processing' %}<span class="spinner"></span>{% endif %}
+                        {{ img.status }}
+                    </span>
+                </span>
+            </div>
+            <div class="result" id="result-{{ img.name }}">{% if img.text %}{{ img.text }}{% endif %}</div>
+        </div>
+        {% endfor %}
+    </div>
+
+    <div class="overlay" id="overlay" onclick="closeViewer()">
+        <img id="viewer-img" src="" alt="">
+    </div>
+    <div class="nav-hint" id="nav-hint">&#8592; &#8594; navigate &middot; ESC close</div>
+
+    <script>
+        const imageNames = [{% for img in images %}"{{ img.name }}"{% if not loop.last %},{% endif %}{% endfor %}];
+        let currentIdx = -1;
+
+        function openViewer(idx) {
+            currentIdx = idx;
+            document.getElementById('viewer-img').src = '/images/' + imageNames[idx];
+            document.getElementById('overlay').classList.add('active');
+            document.getElementById('nav-hint').style.display = 'block';
+        }
+
+        function closeViewer() {
+            document.getElementById('overlay').classList.remove('active');
+            document.getElementById('nav-hint').style.display = 'none';
+            currentIdx = -1;
+        }
+
+        document.addEventListener('keydown', (e) => {
+            if (currentIdx === -1) return;
+            if (e.key === 'Escape') closeViewer();
+            if (e.key === 'ArrowRight') openViewer((currentIdx + 1) % imageNames.length);
+            if (e.key === 'ArrowLeft') openViewer((currentIdx - 1 + imageNames.length) % imageNames.length);
+        });
+
+        // SSE for live progress
+        const evtSource = new EventSource('/api/stream');
+        evtSource.onmessage = function(event) {
+            const s = JSON.parse(event.data);
+            const statusEl = document.getElementById('status-text');
+            const fillEl = document.getElementById('progress-fill');
+
+            if (s.status === 'loading_model') {
+                statusEl.textContent = 'Loading model...';
+                statusEl.className = 'status-text';
+            } else if (s.status === 'processing') {
+                const pct = s.total > 0 ? (s.processed / s.total * 100) : 0;
+                fillEl.style.width = pct + '%';
+                statusEl.textContent = `Processing ${s.processed}/${s.total}: ${s.current_file}`;
+                statusEl.className = 'status-text';
+
+                // Update cards
+                imageNames.forEach(name => {
+                    const badge = document.getElementById('badge-' + CSS.escape(name));
+                    const card = document.getElementById('card-' + CSS.escape(name));
+                    if (!badge || !card) return;
+
+                    if (name === s.current_file) {
+                        badge.innerHTML = '<span class="spinner"></span>processing';
+                        badge.className = 'badge processing';
+                        card.classList.add('processing');
+                    } else if (s.results[name]) {
+                        badge.textContent = 'done';
+                        badge.className = 'badge done';
+                        card.classList.remove('processing');
+                        const resultEl = document.getElementById('result-' + CSS.escape(name));
+                        if (resultEl && !resultEl.textContent.trim()) {
+                            resultEl.textContent = s.results[name];
+                        }
+                    }
+                });
+            } else if (s.status === 'done') {
+                fillEl.style.width = '100%';
+                fillEl.style.background = '#4caf50';
+                statusEl.textContent = `Done - ${s.processed} images processed`;
+                statusEl.className = 'status-text done';
+
+                // Final update for all results
+                imageNames.forEach(name => {
+                    const badge = document.getElementById('badge-' + CSS.escape(name));
+                    const card = document.getElementById('card-' + CSS.escape(name));
+                    if (!badge) return;
+                    if (s.results[name]) {
+                        badge.textContent = 'done';
+                        badge.className = 'badge done';
+                        if (card) card.classList.remove('processing');
+                        const resultEl = document.getElementById('result-' + CSS.escape(name));
+                        if (resultEl) resultEl.textContent = s.results[name];
+                    }
+                });
+
+                evtSource.close();
+            }
+        };
+    </script>
+</body>
+</html>

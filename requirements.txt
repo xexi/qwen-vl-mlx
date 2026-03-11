@@ -1,0 +1,4 @@
+mlx-vlm>=0.4.0
+torch
+torchvision
+sse-starlette
